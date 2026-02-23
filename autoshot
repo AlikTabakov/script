@@ -1,0 +1,1964 @@
+-- Boom Hood Auto-Shot GUI v9.13 + Hold/Toggle режим бинда + TripleShot (STABLE FAST) + Hitbox Expander + Triggerbot + Checks + WHITELIST
+-- Player / Settings / Misc / TriggerBot / Checks
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+-- ========== ВАЙТЛИСТ (WHITELIST) ==========
+local WhitelistedUsers = {
+    ["selfsorrows"] = true,
+    ["Ji3Lix"] = true,
+    ["Ffidkf69"] = true,
+}
+
+local currentUsername = LocalPlayer.Name
+if not WhitelistedUsers[currentUsername] then
+    -- Если пользователь не в списке, показываем предупреждение и выгружаем скрипт
+    local Notification = Instance.new("ScreenGui")
+    local Frame = Instance.new("Frame")
+    local Text = Instance.new("TextLabel")
+    local Button = Instance.new("TextButton")
+    
+    Notification.Parent = game.CoreGui
+    Notification.Name = "WhitelistNotification"
+    
+    Frame.Size = UDim2.new(0, 400, 0, 200)
+    Frame.Position = UDim2.new(0.5, -200, 0.5, -100)
+    Frame.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+    Frame.BorderSizePixel = 0
+    Frame.Parent = Notification
+    
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 10)
+    Corner.Parent = Frame
+    
+    Text.Size = UDim2.new(1, -40, 0.7, 0)
+    Text.Position = UDim2.new(0, 20, 0, 20)
+    Text.BackgroundTransparency = 1
+    Text.Text = "🚫 ДОСТУП ЗАПРЕЩЁН\n\nТвой ник: " .. currentUsername .. "\n\nТы не в белом списке."
+    Text.TextColor3 = Color3.fromRGB(255, 100, 100)
+    Text.TextSize = 18
+    Text.Font = Enum.Font.GothamBold
+    Text.Parent = Frame
+    
+    Button.Size = UDim2.new(0.5, 0, 0, 40)
+    Button.Position = UDim2.new(0.25, 0, 0.75, -20)
+    Button.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+    Button.Text = "Закрыть"
+    Button.TextColor3 = Color3.new(1,1,1)
+    Button.Font = Enum.Font.GothamBold
+    Button.TextSize = 16
+    Button.Parent = Frame
+    
+    local BtnCorner = Instance.new("UICorner")
+    BtnCorner.CornerRadius = UDim.new(0, 8)
+    BtnCorner.Parent = Button
+    
+    Button.MouseButton1Click:Connect(function()
+        Notification:Destroy()
+    end)
+    
+    -- Останавливаем выполнение остального кода
+    error("Whitelist check failed for user: " .. currentUsername)
+end
+-- ========== КОНЕЦ ВАЙТЛИСТА ==========
+
+-- Настройки
+local AmmoName = "Ammo"
+local Shots = 1  -- количество выстрелов, максимум 6
+local Kd = 0     -- задержка между выстрелами
+local MinDelay = 0.001  -- минимальная задержка перед выстрелом (1 мс)
+local MaxDelay = 0.25   -- максимальная задержка перед выстрелом (250 мс)
+
+-- Переменные
+local ScreenGui = nil
+local Monitoring = false
+local StarterPlayer = nil
+local LastAmmoPerTool = {}
+local ToggleKey = Enum.KeyCode.V
+local BindMode = "Toggle" -- "Toggle" или "Hold"
+local WaitingForBind = false
+local WaitingForTriggerBind = false
+local WaitingForHitboxBind = false
+local TripleShotEnabled = false
+local HitboxEnabled = false
+local HitboxSize = 5
+local HitboxTransparency = 0.5
+local HitboxConnection = nil
+local OriginalSizes = {}
+local HitboxKey = Enum.KeyCode.H  -- Клавиша для переключения хитбоксов
+
+-- Triggerbot переменные
+local TriggerbotEnabled = false
+local TriggerbotConnection = nil
+local TriggerbotDelay = 0.0001 -- МИЗЕРНАЯ ЗАДЕРЖКА
+local TriggerKey = Enum.KeyCode.T
+local TriggerBindMode = "Toggle"
+
+-- Настройки проверок
+local CheckDead = true
+local CheckWall = false  -- Изменено на false
+local CheckFriend = true
+
+-- Глобальные ссылки
+local AutoShotBtn = nil
+local BindBtn = nil
+local TriggerBindBtn = nil
+local TriggerMainBtn = nil
+local HitboxBindBtn = nil
+local PlayerListFrame = nil
+
+-- Флаги для отслеживания перетаскивания ползунков
+local draggingMin = false
+local draggingMax = false
+local draggingShots = false
+local draggingKd = false
+local draggingSize = false
+local draggingTrans = false
+
+-- ==================== НОВЫЕ ФУНКЦИИ (АВТО-ВЫБОР ХОСТА + ЭМОДЗИ) ====================
+local SelectHostKey1 = Enum.KeyCode.F1
+local SelectHostKey2 = Enum.KeyCode.Z
+local AllowFriendsAsHost = true
+local ShowTargetEmoji = true
+local SelectedHostEmoji = nil
+local HostSelectHotkeyEnabled = true
+local key1Down = false
+local key2Down = false
+local waitingForHostKeyChange = false
+
+-- Новые переменные для управления эмодзи по F1+K
+local EmojiVisible = ShowTargetEmoji
+local CurrentEmojiHost = nil
+
+-- Функция создания/перепривязки эмодзи
+local function AttachEmojiToPlayer(plr)
+    if not plr or not plr.Character or not EmojiVisible then
+        return
+    end
+
+    -- Удаляем старое, если есть
+    if SelectedHostEmoji and SelectedHostEmoji.Parent then
+        SelectedHostEmoji:Destroy()
+    end
+    SelectedHostEmoji = nil
+
+    local head = plr.Character:FindFirstChild("Head")
+    if not head then return end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "HostTargetEmoji"
+    billboard.Adornee = head
+    billboard.Size = UDim2.new(0, 60, 0, 60)
+    billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.LightInfluence = 0
+    billboard.ResetOnSpawn = false
+    billboard.Parent = head
+
+    local textLabel = Instance.new("TextLabel")
+    textLabel.Size = UDim2.new(1, 0, 1, 0)
+    textLabel.BackgroundTransparency = 1
+    textLabel.Text = "🎯"
+    textLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+    textLabel.TextScaled = true
+    textLabel.Font = Enum.Font.GothamBold
+    textLabel.TextStrokeTransparency = 0
+    textLabel.TextStrokeColor3 = Color3.new(0,0,0)
+    textLabel.Parent = billboard
+
+    SelectedHostEmoji = billboard
+    CurrentEmojiHost = plr
+end
+
+-- Функция скрытия эмодзи
+local function RemoveEmoji()
+    if SelectedHostEmoji and SelectedHostEmoji.Parent then
+        SelectedHostEmoji:Destroy()
+    end
+    SelectedHostEmoji = nil
+    CurrentEmojiHost = nil
+end
+
+-- Функция получения ближайшего игрока к прицелу
+local function GetClosestPlayerToCrosshair()
+    local camera = workspace.CurrentCamera
+    local mouseLocation = UserInputService:GetMouseLocation()
+    local closestPlayer = nil
+    local shortestDistance = math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("Head") then
+            local head = plr.Character.Head
+            local screenPos, onScreen = camera:WorldToViewportPoint(head.Position)
+            if onScreen then
+                local distance = (Vector2.new(screenPos.X, screenPos.Y) - mouseLocation).Magnitude
+                if distance < shortestDistance then
+                    shortestDistance = distance
+                    closestPlayer = plr
+                end
+            end
+        end
+    end
+    return closestPlayer
+end
+-- ==================== КОНЕЦ НОВЫХ ФУНКЦИЙ ====================
+
+-- Таблица оружий (всегда включены)
+local WeaponsEnabled = {
+    ["[Double-Barrel SG]"] = true,
+    ["[Shotgun]"] = true,
+    ["[TacticalShotgun]"] = true,
+    ["[Revolver]"] = true
+}
+
+-- ================================================
+-- Вспомогательные функции для проверок
+-- ================================================
+local function IsPlayerAlive(player)
+    if not player then return false end
+    local char = player.Character
+    if not char then return false end
+   
+    local humanoid = char:FindFirstChildWhichIsA("Humanoid")
+    return humanoid and humanoid.Health > 0
+end
+
+local function IsFriend(player)
+    if not player then return false end
+    if player == LocalPlayer then return true end
+   
+    -- проверка команды (если в игре есть команды)
+    if player.Team and LocalPlayer.Team and player.Team == LocalPlayer.Team then
+        return true
+    end
+   
+    -- проверка Roblox-дружбы
+    local success, isFriend = pcall(function()
+        return LocalPlayer:IsFriendsWith(player.UserId)
+    end)
+    return success and isFriend
+end
+
+local function GetPlayerFromPart(part)
+    if not part then return nil end
+   
+    local model = part:FindFirstAncestorWhichIsA("Model")
+    if not model then return nil end
+   
+    -- проверяем, есть ли в модели Humanoid
+    if model:FindFirstChildWhichIsA("Humanoid") then
+        for _, plr in pairs(Players:GetPlayers()) do
+            if plr.Character == model then
+                return plr
+            end
+        end
+    end
+   
+    return nil
+end
+
+local function HasLineOfSight(targetPart)
+    if not targetPart then return false end
+   
+    local character = LocalPlayer.Character
+    if not character then return false end
+   
+    local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+    if not head then return false end
+   
+    local camera = workspace.CurrentCamera
+    if not camera then return false end
+   
+    local origin = camera.CFrame.Position
+    local direction = (targetPart.Position - origin)
+    local distance = direction.Magnitude
+    local unitDir = direction.Unit
+   
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.FilterDescendantsInstances = {character}
+    rayParams.IgnoreWater = true
+    rayParams.RespectCanQuery = false
+   
+    -- Добавляем в игнор всех друзей, если включена настройка
+    if CheckFriend then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and IsFriend(plr) and plr.Character then
+                table.insert(rayParams.FilterDescendantsInstances, plr.Character)
+            end
+        end
+    end
+   
+    local rayResult = workspace:Raycast(origin, unitDir * (distance + 1), rayParams)
+   
+    if not rayResult then
+        -- ничего не попало → прямая видимость
+        return true
+    end
+   
+    -- Попали во что-то → проверяем, попали ли мы в цель
+    local hitPlayer = GetPlayerFromPart(rayResult.Instance)
+   
+    if hitPlayer and hitPlayer.Character then
+        -- попали именно в игрока-цель
+        local hitChar = hitPlayer.Character
+       
+        -- дополнительная проверка — попали ли мы в ту же часть или рядом
+        if hitChar == targetPart:FindFirstAncestorWhichIsA("Model") then
+            return true
+        end
+    end
+   
+    return false
+end
+
+-- ================================================
+-- Логика автошота с рандомной задержкой
+-- ================================================
+local function SimulateClick()
+    pcall(function()
+        -- Выбираем случайную задержку между MinDelay и MaxDelay
+        local randomDelay = MinDelay + math.random() * (MaxDelay - MinDelay)
+        task.wait(randomDelay)
+        mouse1press()
+        task.wait(0.02)
+        mouse1release()
+    end)
+end
+
+-- УЛУЧШЕННЫЙ КЛИК ДЛЯ TRIPLESHOT (стабильный и быстрый)
+local function StableFastClick()
+    pcall(function()
+        mouse1press()
+        task.wait(0.02)
+        mouse1release()
+    end)
+end
+
+-- Обычный CheckShot (для всех оружий)
+local function CheckShot()
+    if not Monitoring or not StarterPlayer then return end
+    local char = StarterPlayer.Character
+    if not char then return end
+    local tool = char:FindFirstChildOfClass("Tool")
+    if not tool then return end
+    local toolName = tool.Name
+    if not WeaponsEnabled[toolName] then return end
+    
+    local ammo = tool:FindFirstChild(AmmoName)
+    if not ammo or not ammo:IsA("IntValue") then return end
+    local curr = ammo.Value
+    local prev = LastAmmoPerTool[tool]
+    
+    if prev ~= nil and curr < prev then
+        for i = 1, Shots do
+            SimulateClick()
+            if i < Shots then
+                task.wait(Kd)
+            end
+        end
+    end
+    LastAmmoPerTool[tool] = curr
+end
+
+-- ================================================
+-- Triple Shot (НОВАЯ ВЕРСИЯ)
+-- ================================================
+local tripleShotActive = false
+local tripleShotConnection = nil
+
+-- Функция для TripleShot
+local function PerformTripleShot()
+    if tripleShotActive then return end
+    tripleShotActive = true
+    
+    task.spawn(function()
+        pcall(function()
+            local char = LocalPlayer.Character
+            if not char then 
+                tripleShotActive = false
+                return 
+            end
+            
+            local humanoid = char:FindFirstChild("Humanoid")
+            if not humanoid then 
+                tripleShotActive = false
+                return 
+            end
+            
+            local backpack = LocalPlayer.Backpack
+            if not backpack then 
+                tripleShotActive = false
+                return 
+            end
+            
+            -- Получаем оружие из рюкзака
+            local shotgun = backpack:FindFirstChild("[Shotgun]")
+            local tactical = backpack:FindFirstChild("[TacticalShotgun]")
+            local doubleBarrel = backpack:FindFirstChild("[Double-Barrel SG]")
+            
+            -- Небольшая пауза перед началом
+            task.wait(0.05)
+            
+            -- Стреляем из Shotgun
+            if shotgun and shotgun.Parent then
+                if char:FindFirstChildOfClass("Tool") ~= shotgun then
+                    humanoid:EquipTool(shotgun)
+                    -- Ждем пока оружие появится в руках
+                    local start = tick()
+                    repeat
+                        task.wait(0.01)
+                        local cur = char:FindFirstChildOfClass("Tool")
+                        if cur == shotgun then break end
+                    until tick() - start > 0.2
+                end
+                
+                -- Стреляем
+                task.wait(0.02)
+                mouse1press()
+                task.wait(0.02)
+                mouse1release()
+            end
+            
+            task.wait(0.05)
+            
+            -- Стреляем из TacticalShotgun
+            if tactical and tactical.Parent then
+                if char:FindFirstChildOfClass("Tool") ~= tactical then
+                    humanoid:EquipTool(tactical)
+                    local start = tick()
+                    repeat
+                        task.wait(0.01)
+                        local cur = char:FindFirstChildOfClass("Tool")
+                        if cur == tactical then break end
+                    until tick() - start > 0.2
+                end
+                
+                -- Стреляем
+                task.wait(0.02)
+                mouse1press()
+                task.wait(0.02)
+                mouse1release()
+            end
+            
+            task.wait(0.05)
+            
+            -- Возвращаем Double-Barrel SG
+            if doubleBarrel and doubleBarrel.Parent then
+                if char:FindFirstChildOfClass("Tool") ~= doubleBarrel then
+                    humanoid:EquipTool(doubleBarrel)
+                end
+            end
+        end)
+        
+        tripleShotActive = false
+    end)
+end
+
+-- Отслеживаем изменения патронов у Double-Barrel SG
+local function SetupTripleShot()
+    -- Отключаем предыдущее соединение
+    if tripleShotConnection then
+        tripleShotConnection:Disconnect()
+        tripleShotConnection = nil
+    end
+    
+    local char = LocalPlayer.Character
+    if not char then return end
+    
+    local tool = char:FindFirstChildOfClass("Tool")
+    if not tool or tool.Name ~= "[Double-Barrel SG]" then return end
+    
+    local ammo = tool:FindFirstChild(AmmoName)
+    if not ammo or not ammo:IsA("IntValue") then return end
+    
+    -- Сохраняем текущее значение
+    local lastValue = ammo.Value
+    
+    -- Подключаемся к изменению
+    tripleShotConnection = ammo.Changed:Connect(function(newValue)
+        -- Проверяем условия
+        if not TripleShotEnabled then return end
+        if tripleShotActive then return end
+        if not Monitoring then return end
+        
+        -- Проверяем, уменьшились ли патроны (произошел выстрел)
+        if lastValue and newValue < lastValue then
+            PerformTripleShot()
+        end
+        
+        -- Обновляем последнее значение
+        lastValue = newValue
+    end)
+end
+
+-- Следим за сменой инструмента
+local function OnToolEquipped(tool)
+    if tool and tool.Name == "[Double-Barrel SG]" then
+        SetupTripleShot()
+    end
+end
+
+-- Подключаемся к событиям персонажа
+local function OnCharacterAdded(char)
+    task.wait(0.1)
+    
+    -- Следим за появлением инструментов в руках
+    char.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") then
+            OnToolEquipped(child)
+        end
+    end)
+    
+    -- Проверяем текущий инструмент
+    local currentTool = char:FindFirstChildOfClass("Tool")
+    if currentTool then
+        OnToolEquipped(currentTool)
+    end
+end
+
+if LocalPlayer.Character then
+    OnCharacterAdded(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(OnCharacterAdded)
+
+-- ================================================
+-- Hitbox Expander
+-- ================================================
+local function UpdateHitboxes()
+    if HitboxConnection then
+        HitboxConnection:Disconnect()
+        HitboxConnection = nil
+    end
+    
+    -- Восстанавливаем оригинальные размеры
+    for player, data in pairs(OriginalSizes) do
+        pcall(function()
+            if player and player.Character then
+                local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+                if hrp and data then
+                    hrp.Size = data.size
+                    hrp.Transparency = data.transparency
+                    hrp.CanCollide = data.canCollide
+                end
+            end
+        end)
+    end
+    OriginalSizes = {}
+    
+    if HitboxEnabled then
+        HitboxConnection = RunService.Heartbeat:Connect(function()
+            pcall(function()
+                for _, player in pairs(Players:GetPlayers()) do
+                    if player ~= LocalPlayer and player.Character then
+                        local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+                        local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+                        if hrp and humanoid and humanoid.Health > 0 then
+                            if not OriginalSizes[player] then
+                                OriginalSizes[player] = {
+                                    size = hrp.Size,
+                                    transparency = hrp.Transparency,
+                                    canCollide = hrp.CanCollide
+                                }
+                            end
+                            hrp.Size = Vector3.new(HitboxSize, HitboxSize, HitboxSize)
+                            hrp.Transparency = HitboxTransparency
+                            hrp.CanCollide = false
+                        end
+                    end
+                end
+            end)
+        end)
+    end
+end
+
+-- Функция переключения хитбоксов
+local function ToggleHitbox()
+    HitboxEnabled = not HitboxEnabled
+    if HitboxBindBtn then
+        HitboxBindBtn.Text = "Бинд хитбоксов: " .. HitboxKey.Name
+        HitboxBindBtn.BackgroundColor3 = HitboxEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(100, 80, 180)
+    end
+    UpdateHitboxes()
+end
+
+-- ================================================
+-- Triggerbot
+-- ================================================
+local function UpdateTriggerbot()
+    if TriggerbotConnection then
+        TriggerbotConnection:Disconnect()
+        TriggerbotConnection = nil
+    end
+    if TriggerbotEnabled then
+        TriggerbotConnection = RunService.Heartbeat:Connect(function()
+            pcall(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local tool = char:FindFirstChildOfClass("Tool")
+                if not tool then return end
+                local toolName = tool.Name
+                if not WeaponsEnabled[toolName] then return end
+                local mouse = LocalPlayer:GetMouse()
+                local target = mouse.Target
+                if target then
+                    local targetPart = target
+                    local targetParent = targetPart
+                    local targetPlayer = nil
+                    while targetParent and not targetPlayer do
+                        targetPlayer = GetPlayerFromPart(targetParent)
+                        targetParent = targetParent.Parent
+                    end
+                    if targetPlayer and targetPlayer ~= LocalPlayer then
+                        if CheckDead and not IsPlayerAlive(targetPlayer) then
+                            return
+                        end
+                       
+                        if CheckFriend and IsFriend(targetPlayer) then
+                            return
+                        end
+                       
+                        if CheckWall and not HasLineOfSight(targetPart) then
+                            return
+                        end
+                       
+                        task.wait(TriggerbotDelay)
+                        mouse1press()
+                        task.wait(0.02)
+                        mouse1release()
+                    end
+                end
+            end)
+        end)
+    end
+end
+
+-- Функции переключения
+local function ToggleAutoshot()
+    if BindMode == "Toggle" then
+        Monitoring = not Monitoring
+        if AutoShotBtn then
+            AutoShotBtn.Text = Monitoring and "ВКЛ" or "ВЫКЛ"
+            AutoShotBtn.BackgroundColor3 = Monitoring and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+        end
+    end
+end
+
+local function ToggleTriggerbot()
+    if TriggerBindMode == "Toggle" then
+        TriggerbotEnabled = not TriggerbotEnabled
+        if TriggerMainBtn then
+            TriggerMainBtn.Text = TriggerbotEnabled and "ВКЛ" or "ВЫКЛ"
+            TriggerMainBtn.BackgroundColor3 = TriggerbotEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+        end
+        UpdateTriggerbot()
+    end
+end
+
+-- Hold-режимы
+RunService.RenderStepped:Connect(function()
+    if BindMode == "Hold" then
+        local shouldBeActive = UserInputService:IsKeyDown(ToggleKey)
+        if Monitoring ~= shouldBeActive then
+            Monitoring = shouldBeActive
+            if AutoShotBtn then
+                AutoShotBtn.Text = Monitoring and "ВКЛ (hold)" or "ВЫКЛ"
+                AutoShotBtn.BackgroundColor3 = Monitoring and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+            end
+        end
+    end
+   
+    if TriggerBindMode == "Hold" then
+        local shouldBeActive = UserInputService:IsKeyDown(TriggerKey)
+        if TriggerbotEnabled ~= shouldBeActive then
+            TriggerbotEnabled = shouldBeActive
+            if TriggerMainBtn then
+                TriggerMainBtn.Text = TriggerbotEnabled and "ВКЛ (hold)" or "ВЫКЛ"
+                TriggerMainBtn.BackgroundColor3 = TriggerbotEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+            end
+            UpdateTriggerbot()
+        end
+    end
+end)
+
+-- ================================================
+-- GUI
+-- ================================================
+local function CreateGUI()
+    if ScreenGui then ScreenGui:Destroy() end
+    ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.Parent = game.CoreGui
+
+    local Frame = Instance.new("Frame")
+    Frame.Size = UDim2.new(0, 340, 0, 650)
+    Frame.Position = UDim2.new(0.5, -170, 0.5, -325)
+    Frame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+    Frame.BorderSizePixel = 0
+    Frame.Active = true
+    Frame.Draggable = true
+    Frame.Parent = ScreenGui
+
+    local UICorner = Instance.new("UICorner")
+    UICorner.CornerRadius = UDim.new(0, 10)
+    UICorner.Parent = Frame
+
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, 0, 0, 40)
+    Title.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+    Title.Text = "Auto-Shot"
+    Title.TextColor3 = Color3.fromRGB(80, 255, 160)
+    Title.Font = Enum.Font.GothamBold
+    Title.TextSize = 22
+    Title.Parent = Frame
+
+    local TitleCorner = Instance.new("UICorner")
+    TitleCorner.CornerRadius = UDim.new(0, 10)
+    TitleCorner.Parent = Title
+
+    local CloseBtn = Instance.new("TextButton")
+    CloseBtn.Size = UDim2.new(0, 30, 0, 30)
+    CloseBtn.Position = UDim2.new(1, -35, 0, 5)
+    CloseBtn.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+    CloseBtn.Text = "X"
+    CloseBtn.TextColor3 = Color3.new(1,1,1)
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.TextSize = 18
+    CloseBtn.Parent = Frame
+    CloseBtn.MouseButton1Click:Connect(function()
+        ScreenGui.Enabled = false
+    end)
+
+    -- Вкладки
+    local TabFrame = Instance.new("Frame")
+    TabFrame.Size = UDim2.new(1, 0, 0, 40)
+    TabFrame.Position = UDim2.new(0, 0, 0, 40)
+    TabFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+    TabFrame.Parent = Frame
+
+    local TabPlayer = Instance.new("TextButton")
+    TabPlayer.Size = UDim2.new(1/5, 0, 1, 0)
+    TabPlayer.BackgroundTransparency = 1
+    TabPlayer.Text = "Player"
+    TabPlayer.TextColor3 = Color3.fromRGB(120, 255, 180)
+    TabPlayer.Font = Enum.Font.GothamBold
+    TabPlayer.TextSize = 14
+    TabPlayer.Parent = TabFrame
+
+    local TabSettings = Instance.new("TextButton")
+    TabSettings.Size = UDim2.new(1/5, 0, 1, 0)
+    TabSettings.Position = UDim2.new(1/5, 0, 0, 0)
+    TabSettings.BackgroundTransparency = 1
+    TabSettings.Text = "Settings"
+    TabSettings.TextColor3 = Color3.fromRGB(180, 180, 200)
+    TabSettings.Font = Enum.Font.GothamBold
+    TabSettings.TextSize = 14
+    TabSettings.Parent = TabFrame
+
+    local TabMisc = Instance.new("TextButton")
+    TabMisc.Size = UDim2.new(1/5, 0, 1, 0)
+    TabMisc.Position = UDim2.new(2/5, 0, 0, 0)
+    TabMisc.BackgroundTransparency = 1
+    TabMisc.Text = "Misc"
+    TabMisc.TextColor3 = Color3.fromRGB(180, 180, 200)
+    TabMisc.Font = Enum.Font.GothamBold
+    TabMisc.TextSize = 14
+    TabMisc.Parent = TabFrame
+
+    local TabTrigger = Instance.new("TextButton")
+    TabTrigger.Size = UDim2.new(1/5, 0, 1, 0)
+    TabTrigger.Position = UDim2.new(3/5, 0, 0, 0)
+    TabTrigger.BackgroundTransparency = 1
+    TabTrigger.Text = "Trigger"
+    TabTrigger.TextColor3 = Color3.fromRGB(180, 180, 200)
+    TabTrigger.Font = Enum.Font.GothamBold
+    TabTrigger.TextSize = 14
+    TabTrigger.Parent = TabFrame
+
+    local TabChecks = Instance.new("TextButton")
+    TabChecks.Size = UDim2.new(1/5, 0, 1, 0)
+    TabChecks.Position = UDim2.new(4/5, 0, 0, 0)
+    TabChecks.BackgroundTransparency = 1
+    TabChecks.Text = "Checks"
+    TabChecks.TextColor3 = Color3.fromRGB(180, 180, 200)
+    TabChecks.Font = Enum.Font.GothamBold
+    TabChecks.TextSize = 14
+    TabChecks.Parent = TabFrame
+
+    -- Контейнеры для вкладок
+    local PlayersTab = Instance.new("Frame")
+    PlayersTab.Size = UDim2.new(1, 0, 1, -80)
+    PlayersTab.Position = UDim2.new(0, 0, 0, 80)
+    PlayersTab.BackgroundTransparency = 1
+    PlayersTab.Visible = true
+    PlayersTab.Parent = Frame
+
+    local SettingsTab = Instance.new("Frame")
+    SettingsTab.Size = UDim2.new(1, 0, 1, -80)
+    SettingsTab.Position = UDim2.new(0, 0, 0, 80)
+    SettingsTab.BackgroundTransparency = 1
+    SettingsTab.Visible = false
+    SettingsTab.Parent = Frame
+
+    local MiscTab = Instance.new("Frame")
+    MiscTab.Size = UDim2.new(1, 0, 1, -80)
+    MiscTab.Position = UDim2.new(0, 0, 0, 80)
+    MiscTab.BackgroundTransparency = 1
+    MiscTab.Visible = false
+    MiscTab.Parent = Frame
+
+    local TriggerTab = Instance.new("Frame")
+    TriggerTab.Size = UDim2.new(1, 0, 1, -80)
+    TriggerTab.Position = UDim2.new(0, 0, 0, 80)
+    TriggerTab.BackgroundTransparency = 1
+    TriggerTab.Visible = false
+    TriggerTab.Parent = Frame
+
+    local ChecksTab = Instance.new("Frame")
+    ChecksTab.Size = UDim2.new(1, 0, 1, -80)
+    ChecksTab.Position = UDim2.new(0, 0, 0, 80)
+    ChecksTab.BackgroundTransparency = 1
+    ChecksTab.Visible = false
+    ChecksTab.Parent = Frame
+
+    -- ================================================
+    -- Player вкладка
+    -- ================================================
+    PlayerListFrame = Instance.new("ScrollingFrame")
+    PlayerListFrame.Size = UDim2.new(0.9, 0, 0.9, 0)
+    PlayerListFrame.Position = UDim2.new(0.05, 0, 0.05, 0)
+    PlayerListFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+    PlayerListFrame.BorderSizePixel = 0
+    PlayerListFrame.ScrollBarThickness = 4
+    PlayerListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+    PlayerListFrame.Parent = PlayersTab
+
+    local ListCorner = Instance.new("UICorner")
+    ListCorner.CornerRadius = UDim.new(0, 8)
+    ListCorner.Parent = PlayerListFrame
+
+    local RefreshBtn = Instance.new("TextButton")
+    RefreshBtn.Size = UDim2.new(0, 24, 0, 24)
+    RefreshBtn.Position = UDim2.new(0.95, -30, 0.02, 0)
+    RefreshBtn.BackgroundColor3 = Color3.fromRGB(70, 130, 180)
+    RefreshBtn.Text = "⟳"
+    RefreshBtn.TextColor3 = Color3.new(1,1,1)
+    RefreshBtn.Font = Enum.Font.GothamBold
+    RefreshBtn.TextSize = 18
+    RefreshBtn.Parent = PlayersTab
+
+    local RefreshCorner = Instance.new("UICorner")
+    RefreshCorner.CornerRadius = UDim.new(0, 6)
+    RefreshCorner.Parent = RefreshBtn
+
+    RefreshBtn.MouseButton1Click:Connect(function()
+        UpdatePlayerList()
+    end)
+
+    -- ================================================
+    -- Settings вкладка
+    -- ================================================
+    local currentY = 0.02
+    
+    local DelayRangeLabel = Instance.new("TextLabel")
+    DelayRangeLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    DelayRangeLabel.Position = UDim2.new(0.05, 0, currentY, 0)
+    DelayRangeLabel.BackgroundTransparency = 1
+    DelayRangeLabel.Text = "Random Delay (ms): " .. string.format("%.0f", MinDelay * 1000) .. " - " .. string.format("%.0f", MaxDelay * 1000)
+    DelayRangeLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    DelayRangeLabel.TextSize = 13
+    DelayRangeLabel.Font = Enum.Font.Gotham
+    DelayRangeLabel.Parent = SettingsTab
+    currentY = currentY + 0.04
+
+    -- Min Delay
+    local MinDelayLabel = Instance.new("TextLabel")
+    MinDelayLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    MinDelayLabel.Position = UDim2.new(0.05, 0, currentY, 0)
+    MinDelayLabel.BackgroundTransparency = 1
+    MinDelayLabel.Text = "Min: " .. string.format("%.0f", MinDelay * 1000) .. " ms"
+    MinDelayLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    MinDelayLabel.TextSize = 13
+    MinDelayLabel.Font = Enum.Font.Gotham
+    MinDelayLabel.Parent = SettingsTab
+    currentY = currentY + 0.04
+
+    local MinDelaySlider = Instance.new("Frame")
+    MinDelaySlider.Size = UDim2.new(0.9, 0, 0, 24)
+    MinDelaySlider.Position = UDim2.new(0.05, 0, currentY, 0)
+    MinDelaySlider.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    MinDelaySlider.Parent = SettingsTab
+
+    local MinSliderCorner = Instance.new("UICorner")
+    MinSliderCorner.CornerRadius = UDim.new(0, 6)
+    MinSliderCorner.Parent = MinDelaySlider
+
+    local MinBar = Instance.new("Frame")
+    MinBar.Size = UDim2.new(1, -8, 0, 6)
+    MinBar.Position = UDim2.new(0, 4, 0.5, -3)
+    MinBar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    MinBar.Parent = MinDelaySlider
+
+    local MinFill = Instance.new("Frame")
+    MinFill.Size = UDim2.new((MinDelay - 0.001) / (MaxDelay - 0.001), 0, 1, 0)
+    MinFill.BackgroundColor3 = Color3.fromRGB(80, 255, 160)
+    MinFill.Parent = MinBar
+
+    local MinFillCorner = Instance.new("UICorner")
+    MinFillCorner.CornerRadius = UDim.new(0, 3)
+    MinFillCorner.Parent = MinFill
+
+    local MinKnob = Instance.new("TextButton")
+    MinKnob.Size = UDim2.new(0, 18, 0, 18)
+    MinKnob.Position = UDim2.new((MinDelay - 0.001) / (MaxDelay - 0.001), -9, 0.5, -9)
+    MinKnob.BackgroundColor3 = Color3.fromRGB(100, 255, 180)
+    MinKnob.Text = ""
+    MinKnob.Parent = MinBar
+
+    local MinKnobCorner = Instance.new("UICorner")
+    MinKnobCorner.CornerRadius = UDim.new(1, 0)
+    MinKnobCorner.Parent = MinKnob
+
+    MinKnob.MouseButton1Down:Connect(function()
+        draggingMin = true
+    end)
+
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            draggingMin = false
+            draggingMax = false
+            draggingShots = false
+            draggingKd = false
+            draggingSize = false
+            draggingTrans = false
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingMin and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - MinBar.AbsolutePosition.X) / MinBar.AbsoluteSize.X, 0, 1)
+            MinKnob.Position = UDim2.new(rel, -9, 0.5, -9)
+            MinFill.Size = UDim2.new(rel, 0, 1, 0)
+            local newMin = 0.001 + (rel * (MaxDelay - 0.001))
+            if newMin <= MaxDelay then
+                MinDelay = newMin
+                MinDelayLabel.Text = "Min: " .. string.format("%.0f", MinDelay * 1000) .. " ms"
+                DelayRangeLabel.Text = "Random Delay (ms): " .. string.format("%.0f", MinDelay * 1000) .. " - " .. string.format("%.0f", MaxDelay * 1000)
+            end
+        end
+    end)
+
+    currentY = currentY + 0.07
+
+    -- Max Delay
+    local MaxDelayLabel = Instance.new("TextLabel")
+    MaxDelayLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    MaxDelayLabel.Position = UDim2.new(0.05, 0, currentY, 0)
+    MaxDelayLabel.BackgroundTransparency = 1
+    MaxDelayLabel.Text = "Max: " .. string.format("%.0f", MaxDelay * 1000) .. " ms"
+    MaxDelayLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    MaxDelayLabel.TextSize = 13
+    MaxDelayLabel.Font = Enum.Font.Gotham
+    MaxDelayLabel.Parent = SettingsTab
+    currentY = currentY + 0.04
+
+    local MaxDelaySlider = Instance.new("Frame")
+    MaxDelaySlider.Size = UDim2.new(0.9, 0, 0, 24)
+    MaxDelaySlider.Position = UDim2.new(0.05, 0, currentY, 0)
+    MaxDelaySlider.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    MaxDelaySlider.Parent = SettingsTab
+
+    local MaxSliderCorner = Instance.new("UICorner")
+    MaxSliderCorner.CornerRadius = UDim.new(0, 6)
+    MaxSliderCorner.Parent = MaxDelaySlider
+
+    local MaxBar = Instance.new("Frame")
+    MaxBar.Size = UDim2.new(1, -8, 0, 6)
+    MaxBar.Position = UDim2.new(0, 4, 0.5, -3)
+    MaxBar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    MaxBar.Parent = MaxDelaySlider
+
+    local MaxFill = Instance.new("Frame")
+    MaxFill.Size = UDim2.new((MaxDelay - 0.001) / (0.25 - 0.001), 0, 1, 0)
+    MaxFill.BackgroundColor3 = Color3.fromRGB(80, 255, 160)
+    MaxFill.Parent = MaxBar
+
+    local MaxFillCorner = Instance.new("UICorner")
+    MaxFillCorner.CornerRadius = UDim.new(0, 3)
+    MaxFillCorner.Parent = MaxFill
+
+    local MaxKnob = Instance.new("TextButton")
+    MaxKnob.Size = UDim2.new(0, 18, 0, 18)
+    MaxKnob.Position = UDim2.new((MaxDelay - 0.001) / (0.25 - 0.001), -9, 0.5, -9)
+    MaxKnob.BackgroundColor3 = Color3.fromRGB(100, 255, 180)
+    MaxKnob.Text = ""
+    MaxKnob.Parent = MaxBar
+
+    local MaxKnobCorner = Instance.new("UICorner")
+    MaxKnobCorner.CornerRadius = UDim.new(1, 0)
+    MaxKnobCorner.Parent = MaxKnob
+
+    MaxKnob.MouseButton1Down:Connect(function()
+        draggingMax = true
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingMax and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - MaxBar.AbsolutePosition.X) / MaxBar.AbsoluteSize.X, 0, 1)
+            MaxKnob.Position = UDim2.new(rel, -9, 0.5, -9)
+            MaxFill.Size = UDim2.new(rel, 0, 1, 0)
+            local newMax = 0.001 + (rel * (0.25 - 0.001))
+            if newMax >= MinDelay then
+                MaxDelay = newMax
+                MaxDelayLabel.Text = "Max: " .. string.format("%.0f", MaxDelay * 1000) .. " ms"
+                DelayRangeLabel.Text = "Random Delay (ms): " .. string.format("%.0f", MinDelay * 1000) .. " - " .. string.format("%.0f", MaxDelay * 1000)
+            end
+        end
+    end)
+
+    currentY = currentY + 0.07
+
+    -- Shots
+    local ShotsLabel = Instance.new("TextLabel")
+    ShotsLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    ShotsLabel.Position = UDim2.new(0.05, 0, currentY, 0)
+    ShotsLabel.BackgroundTransparency = 1
+    ShotsLabel.Text = "Shots: " .. Shots
+    ShotsLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    ShotsLabel.TextSize = 13
+    ShotsLabel.Font = Enum.Font.Gotham
+    ShotsLabel.Parent = SettingsTab
+    currentY = currentY + 0.04
+
+    local ShotsSlider = Instance.new("Frame")
+    ShotsSlider.Size = UDim2.new(0.9, 0, 0, 24)
+    ShotsSlider.Position = UDim2.new(0.05, 0, currentY, 0)
+    ShotsSlider.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    ShotsSlider.Parent = SettingsTab
+
+    local ShotsCorner = Instance.new("UICorner")
+    ShotsCorner.CornerRadius = UDim.new(0, 6)
+    ShotsCorner.Parent = ShotsSlider
+
+    local ShotsBar = Instance.new("Frame")
+    ShotsBar.Size = UDim2.new(1, -8, 0, 6)
+    ShotsBar.Position = UDim2.new(0, 4, 0.5, -3)
+    ShotsBar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    ShotsBar.Parent = ShotsSlider
+
+    local ShotsFill = Instance.new("Frame")
+    ShotsFill.Size = UDim2.new((Shots - 1) / 5, 0, 1, 0)
+    ShotsFill.BackgroundColor3 = Color3.fromRGB(80, 255, 160)
+    ShotsFill.Parent = ShotsBar
+
+    local ShotsFillCorner = Instance.new("UICorner")
+    ShotsFillCorner.CornerRadius = UDim.new(0, 3)
+    ShotsFillCorner.Parent = ShotsFill
+
+    local ShotsKnob = Instance.new("TextButton")
+    ShotsKnob.Size = UDim2.new(0, 18, 0, 18)
+    ShotsKnob.Position = UDim2.new((Shots - 1) / 5, -9, 0.5, -9)
+    ShotsKnob.BackgroundColor3 = Color3.fromRGB(100, 255, 180)
+    ShotsKnob.Text = ""
+    ShotsKnob.Parent = ShotsBar
+
+    local ShotsKnobCorner = Instance.new("UICorner")
+    ShotsKnobCorner.CornerRadius = UDim.new(1, 0)
+    ShotsKnobCorner.Parent = ShotsKnob
+
+    ShotsKnob.MouseButton1Down:Connect(function()
+        draggingShots = true
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingShots and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - ShotsBar.AbsolutePosition.X) / ShotsBar.AbsoluteSize.X, 0, 1)
+            ShotsKnob.Position = UDim2.new(rel, -9, 0.5, -9)
+            ShotsFill.Size = UDim2.new(rel, 0, 1, 0)
+            Shots = math.floor(rel * 5) + 1
+            ShotsLabel.Text = "Shots: " .. Shots
+        end
+    end)
+
+    currentY = currentY + 0.07
+
+    -- Kd
+    local KdLabel = Instance.new("TextLabel")
+    KdLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    KdLabel.Position = UDim2.new(0.05, 0, currentY, 0)
+    KdLabel.BackgroundTransparency = 1
+    KdLabel.Text = "Kd: " .. string.format("%.3f", Kd) .. " с"
+    KdLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    KdLabel.TextSize = 13
+    KdLabel.Font = Enum.Font.Gotham
+    KdLabel.Parent = SettingsTab
+    currentY = currentY + 0.04
+
+    local KdSlider = Instance.new("Frame")
+    KdSlider.Size = UDim2.new(0.9, 0, 0, 24)
+    KdSlider.Position = UDim2.new(0.05, 0, currentY, 0)
+    KdSlider.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    KdSlider.Parent = SettingsTab
+
+    local KdCorner = Instance.new("UICorner")
+    KdCorner.CornerRadius = UDim.new(0, 6)
+    KdCorner.Parent = KdSlider
+
+    local KdBar = Instance.new("Frame")
+    KdBar.Size = UDim2.new(1, -8, 0, 6)
+    KdBar.Position = UDim2.new(0, 4, 0.5, -3)
+    KdBar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    KdBar.Parent = KdSlider
+
+    local KdFill = Instance.new("Frame")
+    KdFill.Size = UDim2.new(Kd, 0, 1, 0)
+    KdFill.BackgroundColor3 = Color3.fromRGB(80, 255, 160)
+    KdFill.Parent = KdBar
+
+    local KdFillCorner = Instance.new("UICorner")
+    KdFillCorner.CornerRadius = UDim.new(0, 3)
+    KdFillCorner.Parent = KdFill
+
+    local KdKnob = Instance.new("TextButton")
+    KdKnob.Size = UDim2.new(0, 18, 0, 18)
+    KdKnob.Position = UDim2.new(Kd, -9, 0.5, -9)
+    KdKnob.BackgroundColor3 = Color3.fromRGB(100, 255, 180)
+    KdKnob.Text = ""
+    KdKnob.Parent = KdBar
+
+    local KdKnobCorner = Instance.new("UICorner")
+    KdKnobCorner.CornerRadius = UDim.new(1, 0)
+    KdKnobCorner.Parent = KdKnob
+
+    KdKnob.MouseButton1Down:Connect(function()
+        draggingKd = true
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingKd and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - KdBar.AbsolutePosition.X) / KdBar.AbsoluteSize.X, 0, 1)
+            KdKnob.Position = UDim2.new(rel, -9, 0.5, -9)
+            KdFill.Size = UDim2.new(rel, 0, 1, 0)
+            Kd = math.floor(rel * 100) / 100
+            KdLabel.Text = "Kd: " .. string.format("%.3f", Kd) .. " с"
+        end
+    end)
+
+    currentY = currentY + 0.09
+
+    local AutoShotTitle = Instance.new("TextLabel")
+    AutoShotTitle.Size = UDim2.new(0.9, 0, 0, 20)
+    AutoShotTitle.Position = UDim2.new(0.05, 0, currentY, 0)
+    AutoShotTitle.BackgroundTransparency = 1
+    AutoShotTitle.Text = "AutoShot"
+    AutoShotTitle.TextColor3 = Color3.fromRGB(80, 255, 160)
+    AutoShotTitle.TextSize = 16
+    AutoShotTitle.Font = Enum.Font.GothamBold
+    AutoShotTitle.Parent = SettingsTab
+    currentY = currentY + 0.06
+
+    AutoShotBtn = Instance.new("TextButton")
+    AutoShotBtn.Size = UDim2.new(0.9, 0, 0, 40)
+    AutoShotBtn.Position = UDim2.new(0.05, 0, currentY, 0)
+    AutoShotBtn.BackgroundColor3 = Monitoring and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+    AutoShotBtn.Text = Monitoring and "ВКЛ" or "ВЫКЛ"
+    AutoShotBtn.TextColor3 = Color3.new(1,1,1)
+    AutoShotBtn.Font = Enum.Font.GothamBold
+    AutoShotBtn.TextSize = 16
+    AutoShotBtn.Parent = SettingsTab
+
+    local AutoCorner = Instance.new("UICorner")
+    AutoCorner.CornerRadius = UDim.new(0, 8)
+    AutoCorner.Parent = AutoShotBtn
+
+    AutoShotBtn.MouseButton1Click:Connect(ToggleAutoshot)
+
+    currentY = currentY + 0.08
+
+    BindBtn = Instance.new("TextButton")
+    BindBtn.Size = UDim2.new(0.9, 0, 0, 30)
+    BindBtn.Position = UDim2.new(0.05, 0, currentY, 0)
+    BindBtn.BackgroundColor3 = Color3.fromRGB(100, 80, 180)
+    BindBtn.Text = "Сменить бинд (V - " .. BindMode .. ")"
+    BindBtn.TextColor3 = Color3.new(1,1,1)
+    BindBtn.Font = Enum.Font.GothamBold
+    BindBtn.TextSize = 12
+    BindBtn.Parent = SettingsTab
+
+    local BindCorner = Instance.new("UICorner")
+    BindCorner.CornerRadius = UDim.new(0, 6)
+    BindCorner.Parent = BindBtn
+
+    BindBtn.MouseButton1Click:Connect(function()
+        BindBtn.Text = "Нажми клавишу..."
+        WaitingForBind = true
+    end)
+
+    BindBtn.MouseButton2Click:Connect(function()
+        if BindBtn:FindFirstChild("ContextMenu") then
+            BindBtn.ContextMenu:Destroy()
+        end
+        local menu = Instance.new("Frame")
+        menu.Name = "ContextMenu"
+        menu.Size = UDim2.new(0, 120, 0, 70)
+        menu.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+        menu.BorderSizePixel = 0
+        menu.Parent = BindBtn
+        local menuCorner = Instance.new("UICorner")
+        menuCorner.CornerRadius = UDim.new(0, 5)
+        menuCorner.Parent = menu
+        menu.Position = UDim2.new(1, 5, 0, 0)
+
+        local toggleBtn = Instance.new("TextButton")
+        toggleBtn.Size = UDim2.new(1, 0, 0.5, 0)
+        toggleBtn.BackgroundTransparency = 1
+        toggleBtn.Text = "Toggle"
+        toggleBtn.TextColor3 = BindMode == "Toggle" and Color3.fromRGB(80, 255, 160) or Color3.fromRGB(180, 180, 200)
+        toggleBtn.Font = Enum.Font.GothamBold
+        toggleBtn.TextSize = 12
+        toggleBtn.Parent = menu
+        toggleBtn.MouseButton1Click:Connect(function()
+            BindMode = "Toggle"
+            BindBtn.Text = "Сменить бинд (" .. ToggleKey.Name .. " - Toggle)"
+            menu:Destroy()
+        end)
+
+        local holdBtn = Instance.new("TextButton")
+        holdBtn.Size = UDim2.new(1, 0, 0.5, 0)
+        holdBtn.Position = UDim2.new(0, 0, 0.5, 0)
+        holdBtn.BackgroundTransparency = 1
+        holdBtn.Text = "Hold"
+        holdBtn.TextColor3 = BindMode == "Hold" and Color3.fromRGB(80, 255, 160) or Color3.fromRGB(180, 180, 200)
+        holdBtn.Font = Enum.Font.GothamBold
+        holdBtn.TextSize = 12
+        holdBtn.Parent = menu
+        holdBtn.MouseButton1Click:Connect(function()
+            BindMode = "Hold"
+            BindBtn.Text = "Сменить бинд (" .. ToggleKey.Name .. " - Hold)"
+            menu:Destroy()
+        end)
+
+        local connection
+        connection = UserInputService.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.MouseButton2 then
+                local mousePos = inp.Position
+                local menuAbsPos = menu.AbsolutePosition
+                local menuAbsSize = menu.AbsoluteSize
+                if not (mousePos.X >= menuAbsPos.X and mousePos.X <= menuAbsPos.X + menuAbsSize.X and
+                        mousePos.Y >= menuAbsPos.Y and mousePos.Y <= menuAbsPos.Y + menuAbsSize.Y) then
+                    menu:Destroy()
+                    connection:Disconnect()
+                end
+            end
+        end)
+    end)
+
+    -- ================================================
+    -- Misc вкладка
+    -- ================================================
+    local miscY = 0.02
+    
+    local TripleShotBtn = Instance.new("TextButton")
+    TripleShotBtn.Size = UDim2.new(0.9, 0, 0, 40)
+    TripleShotBtn.Position = UDim2.new(0.05, 0, miscY, 0)
+    TripleShotBtn.BackgroundColor3 = TripleShotEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+    TripleShotBtn.Text = "TripleShot: " .. (TripleShotEnabled and "ВКЛ" or "ВЫКЛ")
+    TripleShotBtn.TextColor3 = Color3.new(1,1,1)
+    TripleShotBtn.Font = Enum.Font.GothamBold
+    TripleShotBtn.TextSize = 14
+    TripleShotBtn.Parent = MiscTab
+
+    local TripleCorner = Instance.new("UICorner")
+    TripleCorner.CornerRadius = UDim.new(0, 8)
+    TripleCorner.Parent = TripleShotBtn
+
+    TripleShotBtn.MouseButton1Click:Connect(function()
+        TripleShotEnabled = not TripleShotEnabled
+        TripleShotBtn.Text = "TripleShot: " .. (TripleShotEnabled and "ВКЛ" or "ВЫКЛ")
+        TripleShotBtn.BackgroundColor3 = TripleShotEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+        
+        -- При включении/выключении TripleShot обновляем отслеживание
+        if TripleShotEnabled then
+            SetupTripleShot()
+        end
+    end)
+
+    miscY = miscY + 0.08
+
+    local HitboxBtn = Instance.new("TextButton")
+    HitboxBtn.Size = UDim2.new(0.9, 0, 0, 40)
+    HitboxBtn.Position = UDim2.new(0.05, 0, miscY, 0)
+    HitboxBtn.BackgroundColor3 = HitboxEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+    HitboxBtn.Text = "Hitbox Expander: " .. (HitboxEnabled and "ВКЛ" or "ВЫКЛ")
+    HitboxBtn.TextColor3 = Color3.new(1,1,1)
+    HitboxBtn.Font = Enum.Font.GothamBold
+    HitboxBtn.TextSize = 14
+    HitboxBtn.Parent = MiscTab
+
+    local HitboxCorner = Instance.new("UICorner")
+    HitboxCorner.CornerRadius = UDim.new(0, 8)
+    HitboxCorner.Parent = HitboxBtn
+
+    HitboxBtn.MouseButton1Click:Connect(function()
+        HitboxEnabled = not HitboxEnabled
+        HitboxBtn.Text = "Hitbox Expander: " .. (HitboxEnabled and "ВКЛ" or "ВЫКЛ")
+        HitboxBtn.BackgroundColor3 = HitboxEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+        UpdateHitboxes()
+    end)
+
+    miscY = miscY + 0.08
+
+    -- Бинд для хитбоксов
+    HitboxBindBtn = Instance.new("TextButton")
+    HitboxBindBtn.Size = UDim2.new(0.9, 0, 0, 30)
+    HitboxBindBtn.Position = UDim2.new(0.05, 0, miscY, 0)
+    HitboxBindBtn.BackgroundColor3 = HitboxEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(100, 80, 180)
+    HitboxBindBtn.Text = "Бинд хитбоксов: " .. HitboxKey.Name
+    HitboxBindBtn.TextColor3 = Color3.new(1,1,1)
+    HitboxBindBtn.Font = Enum.Font.GothamBold
+    HitboxBindBtn.TextSize = 12
+    HitboxBindBtn.Parent = MiscTab
+
+    local HitboxBindCorner = Instance.new("UICorner")
+    HitboxBindCorner.CornerRadius = UDim.new(0, 6)
+    HitboxBindCorner.Parent = HitboxBindBtn
+
+    HitboxBindBtn.MouseButton1Click:Connect(function()
+        HitboxBindBtn.Text = "Нажми клавишу для хитбоксов..."
+        WaitingForHitboxBind = true
+    end)
+
+    miscY = miscY + 0.07
+
+    -- Hitbox Size
+    local SizeLabel = Instance.new("TextLabel")
+    SizeLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    SizeLabel.Position = UDim2.new(0.05, 0, miscY, 0)
+    SizeLabel.BackgroundTransparency = 1
+    SizeLabel.Text = "Hitbox Size: " .. HitboxSize
+    SizeLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    SizeLabel.TextSize = 13
+    SizeLabel.Font = Enum.Font.Gotham
+    SizeLabel.Parent = MiscTab
+    miscY = miscY + 0.04
+
+    local SizeSliderFrame = Instance.new("Frame")
+    SizeSliderFrame.Size = UDim2.new(0.9, 0, 0, 24)
+    SizeSliderFrame.Position = UDim2.new(0.05, 0, miscY, 0)
+    SizeSliderFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    SizeSliderFrame.Parent = MiscTab
+
+    local SizeCorner = Instance.new("UICorner")
+    SizeCorner.CornerRadius = UDim.new(0, 6)
+    SizeCorner.Parent = SizeSliderFrame
+
+    local SizeBar = Instance.new("Frame")
+    SizeBar.Size = UDim2.new(1, -8, 0, 6)
+    SizeBar.Position = UDim2.new(0, 4, 0.5, -3)
+    SizeBar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    SizeBar.Parent = SizeSliderFrame
+
+    local SizeFill = Instance.new("Frame")
+    SizeFill.Size = UDim2.new(HitboxSize / 100, 0, 1, 0)
+    SizeFill.BackgroundColor3 = Color3.fromRGB(80, 255, 160)
+    SizeFill.Parent = SizeBar
+
+    local SizeFillCorner = Instance.new("UICorner")
+    SizeFillCorner.CornerRadius = UDim.new(0, 3)
+    SizeFillCorner.Parent = SizeFill
+
+    local SizeKnob = Instance.new("TextButton")
+    SizeKnob.Size = UDim2.new(0, 18, 0, 18)
+    SizeKnob.Position = UDim2.new(HitboxSize / 100, -9, 0.5, -9)
+    SizeKnob.BackgroundColor3 = Color3.fromRGB(100, 255, 180)
+    SizeKnob.Text = ""
+    SizeKnob.Parent = SizeBar
+
+    local SizeKnobCorner = Instance.new("UICorner")
+    SizeKnobCorner.CornerRadius = UDim.new(1, 0)
+    SizeKnobCorner.Parent = SizeKnob
+
+    SizeKnob.MouseButton1Down:Connect(function()
+        draggingSize = true
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingSize and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - SizeBar.AbsolutePosition.X) / SizeBar.AbsoluteSize.X, 0, 1)
+            SizeKnob.Position = UDim2.new(rel, -9, 0.5, -9)
+            SizeFill.Size = UDim2.new(rel, 0, 1, 0)
+            HitboxSize = math.floor(rel * 99) + 1
+            SizeLabel.Text = "Hitbox Size: " .. HitboxSize
+            if HitboxEnabled then UpdateHitboxes() end
+        end
+    end)
+
+    miscY = miscY + 0.07
+
+    -- Hitbox Transparency
+    local TransLabel = Instance.new("TextLabel")
+    TransLabel.Size = UDim2.new(0.9, 0, 0, 16)
+    TransLabel.Position = UDim2.new(0.05, 0, miscY, 0)
+    TransLabel.BackgroundTransparency = 1
+    TransLabel.Text = "Transparency: " .. string.format("%.2f", HitboxTransparency)
+    TransLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    TransLabel.TextSize = 13
+    TransLabel.Font = Enum.Font.Gotham
+    TransLabel.Parent = MiscTab
+    miscY = miscY + 0.04
+
+    local TransSliderFrame = Instance.new("Frame")
+    TransSliderFrame.Size = UDim2.new(0.9, 0, 0, 24)
+    TransSliderFrame.Position = UDim2.new(0.05, 0, miscY, 0)
+    TransSliderFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    TransSliderFrame.Parent = MiscTab
+
+    local TransCorner = Instance.new("UICorner")
+    TransCorner.CornerRadius = UDim.new(0, 6)
+    TransCorner.Parent = TransSliderFrame
+
+    local TransBar = Instance.new("Frame")
+    TransBar.Size = UDim2.new(1, -8, 0, 6)
+    TransBar.Position = UDim2.new(0, 4, 0.5, -3)
+    TransBar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    TransBar.Parent = TransSliderFrame
+
+    local TransFill = Instance.new("Frame")
+    TransFill.Size = UDim2.new(HitboxTransparency, 0, 1, 0)
+    TransFill.BackgroundColor3 = Color3.fromRGB(80, 255, 160)
+    TransFill.Parent = TransBar
+
+    local TransFillCorner = Instance.new("UICorner")
+    TransFillCorner.CornerRadius = UDim.new(0, 3)
+    TransFillCorner.Parent = TransFill
+
+    local TransKnob = Instance.new("TextButton")
+    TransKnob.Size = UDim2.new(0, 18, 0, 18)
+    TransKnob.Position = UDim2.new(HitboxTransparency, -9, 0.5, -9)
+    TransKnob.BackgroundColor3 = Color3.fromRGB(100, 255, 180)
+    TransKnob.Text = ""
+    TransKnob.Parent = TransBar
+
+    local TransKnobCorner = Instance.new("UICorner")
+    TransKnobCorner.CornerRadius = UDim.new(1, 0)
+    TransKnobCorner.Parent = TransKnob
+
+    TransKnob.MouseButton1Down:Connect(function()
+        draggingTrans = true
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingTrans and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - TransBar.AbsolutePosition.X) / TransBar.AbsoluteSize.X, 0, 1)
+            TransKnob.Position = UDim2.new(rel, -9, 0.5, -9)
+            TransFill.Size = UDim2.new(rel, 0, 1, 0)
+            HitboxTransparency = math.floor(rel * 100) / 100
+            TransLabel.Text = "Transparency: " .. string.format("%.2f", HitboxTransparency)
+            if HitboxEnabled then UpdateHitboxes() end
+        end
+    end)
+
+    -- ================================================
+    -- TriggerBot вкладка
+    -- ================================================
+    local triggerY = 0.02
+    local TriggerTitle = Instance.new("TextLabel")
+    TriggerTitle.Size = UDim2.new(0.9, 0, 0, 20)
+    TriggerTitle.Position = UDim2.new(0.05, 0, triggerY, 0)
+    TriggerTitle.BackgroundTransparency = 1
+    TriggerTitle.Text = "TriggerBot"
+    TriggerTitle.TextColor3 = Color3.fromRGB(80, 255, 160)
+    TriggerTitle.TextSize = 16
+    TriggerTitle.Font = Enum.Font.GothamBold
+    TriggerTitle.Parent = TriggerTab
+    triggerY = triggerY + 0.06
+
+    TriggerMainBtn = Instance.new("TextButton")
+    TriggerMainBtn.Size = UDim2.new(0.9, 0, 0, 40)
+    TriggerMainBtn.Position = UDim2.new(0.05, 0, triggerY, 0)
+    TriggerMainBtn.BackgroundColor3 = TriggerbotEnabled and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+    TriggerMainBtn.Text = TriggerbotEnabled and "ВКЛ" or "ВЫКЛ"
+    TriggerMainBtn.TextColor3 = Color3.new(1,1,1)
+    TriggerMainBtn.Font = Enum.Font.GothamBold
+    TriggerMainBtn.TextSize = 16
+    TriggerMainBtn.Parent = TriggerTab
+
+    local TriggerMainCorner = Instance.new("UICorner")
+    TriggerMainCorner.CornerRadius = UDim.new(0, 8)
+    TriggerMainCorner.Parent = TriggerMainBtn
+
+    TriggerMainBtn.MouseButton1Click:Connect(ToggleTriggerbot)
+
+    triggerY = triggerY + 0.08
+
+    TriggerBindBtn = Instance.new("TextButton")
+    TriggerBindBtn.Size = UDim2.new(0.9, 0, 0, 30)
+    TriggerBindBtn.Position = UDim2.new(0.05, 0, triggerY, 0)
+    TriggerBindBtn.BackgroundColor3 = Color3.fromRGB(100, 80, 180)
+    TriggerBindBtn.Text = "Бинд (T - " .. TriggerBindMode .. ")"
+    TriggerBindBtn.TextColor3 = Color3.new(1,1,1)
+    TriggerBindBtn.Font = Enum.Font.GothamBold
+    TriggerBindBtn.TextSize = 12
+    TriggerBindBtn.Parent = TriggerTab
+
+    local TriggerBindCorner = Instance.new("UICorner")
+    TriggerBindCorner.CornerRadius = UDim.new(0, 6)
+    TriggerBindCorner.Parent = TriggerBindBtn
+
+    TriggerBindBtn.MouseButton1Click:Connect(function()
+        TriggerBindBtn.Text = "Нажми клавишу..."
+        WaitingForTriggerBind = true
+    end)
+
+    TriggerBindBtn.MouseButton2Click:Connect(function()
+        if TriggerBindBtn:FindFirstChild("ContextMenu") then
+            TriggerBindBtn.ContextMenu:Destroy()
+        end
+        local menu = Instance.new("Frame")
+        menu.Name = "ContextMenu"
+        menu.Size = UDim2.new(0, 120, 0, 70)
+        menu.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+        menu.BorderSizePixel = 0
+        menu.Parent = TriggerBindBtn
+        local menuCorner = Instance.new("UICorner")
+        menuCorner.CornerRadius = UDim.new(0, 5)
+        menuCorner.Parent = menu
+        menu.Position = UDim2.new(1, 5, 0, 0)
+
+        local toggleBtn = Instance.new("TextButton")
+        toggleBtn.Size = UDim2.new(1, 0, 0.5, 0)
+        toggleBtn.BackgroundTransparency = 1
+        toggleBtn.Text = "Toggle"
+        toggleBtn.TextColor3 = TriggerBindMode == "Toggle" and Color3.fromRGB(80, 255, 160) or Color3.fromRGB(180, 180, 200)
+        toggleBtn.Font = Enum.Font.GothamBold
+        toggleBtn.TextSize = 12
+        toggleBtn.Parent = menu
+        toggleBtn.MouseButton1Click:Connect(function()
+            TriggerBindMode = "Toggle"
+            TriggerBindBtn.Text = "Бинд (" .. TriggerKey.Name .. " - Toggle)"
+            menu:Destroy()
+        end)
+
+        local holdBtn = Instance.new("TextButton")
+        holdBtn.Size = UDim2.new(1, 0, 0.5, 0)
+        holdBtn.Position = UDim2.new(0, 0, 0.5, 0)
+        holdBtn.BackgroundTransparency = 1
+        holdBtn.Text = "Hold"
+        holdBtn.TextColor3 = TriggerBindMode == "Hold" and Color3.fromRGB(80, 255, 160) or Color3.fromRGB(180, 180, 200)
+        holdBtn.Font = Enum.Font.GothamBold
+        holdBtn.TextSize = 12
+        holdBtn.Parent = menu
+        holdBtn.MouseButton1Click:Connect(function()
+            TriggerBindMode = "Hold"
+            TriggerBindBtn.Text = "Бинд (" .. TriggerKey.Name .. " - Hold)"
+            menu:Destroy()
+        end)
+
+        local connection
+        connection = UserInputService.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.MouseButton2 then
+                local mousePos = inp.Position
+                local menuAbsPos = menu.AbsolutePosition
+                local menuAbsSize = menu.AbsoluteSize
+                if not (mousePos.X >= menuAbsPos.X and mousePos.X <= menuAbsPos.X + menuAbsSize.X and
+                        mousePos.Y >= menuAbsPos.Y and mousePos.Y <= menuAbsPos.Y + menuAbsSize.Y) then
+                    menu:Destroy()
+                    connection:Disconnect()
+                end
+            end
+        end)
+    end)
+
+    triggerY = triggerY + 0.07
+
+    local DelayInfo = Instance.new("TextLabel")
+    DelayInfo.Size = UDim2.new(0.9, 0, 0, 20)
+    DelayInfo.Position = UDim2.new(0.05, 0, triggerY, 0)
+    DelayInfo.BackgroundTransparency = 1
+    DelayInfo.Text = "Задержка: " .. string.format("%.4f с", TriggerbotDelay)
+    DelayInfo.TextColor3 = Color3.fromRGB(180, 180, 200)
+    DelayInfo.TextSize = 13
+    DelayInfo.Font = Enum.Font.Gotham
+    DelayInfo.Parent = TriggerTab
+
+    -- ================================================
+    -- Checks вкладка
+    -- ================================================
+    local checksY = 0.02
+    local ChecksTitle = Instance.new("TextLabel")
+    ChecksTitle.Size = UDim2.new(0.9, 0, 0, 20)
+    ChecksTitle.Position = UDim2.new(0.05, 0, checksY, 0)
+    ChecksTitle.BackgroundTransparency = 1
+    ChecksTitle.Text = "Проверки"
+    ChecksTitle.TextColor3 = Color3.fromRGB(80, 255, 160)
+    ChecksTitle.TextSize = 16
+    ChecksTitle.Font = Enum.Font.GothamBold
+    ChecksTitle.Parent = ChecksTab
+    checksY = checksY + 0.06
+
+    -- Dead Check
+    local DeadLabel = Instance.new("TextLabel")
+    DeadLabel.Size = UDim2.new(0.65, 0, 0, 20)
+    DeadLabel.Position = UDim2.new(0.05, 0, checksY, 0)
+    DeadLabel.BackgroundTransparency = 1
+    DeadLabel.Text = "Не стрелять в мертвых"
+    DeadLabel.TextColor3 = Color3.fromRGB(220, 220, 255)
+    DeadLabel.TextSize = 14
+    DeadLabel.Font = Enum.Font.Gotham
+    DeadLabel.TextXAlignment = Enum.TextXAlignment.Left
+    DeadLabel.Parent = ChecksTab
+
+    local DeadSlider = Instance.new("Frame")
+    DeadSlider.Size = UDim2.new(0.25, 0, 0, 20)
+    DeadSlider.Position = UDim2.new(0.7, 0, checksY, 0)
+    DeadSlider.BackgroundColor3 = CheckDead and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+    DeadSlider.Parent = ChecksTab
+
+    local DeadCorner = Instance.new("UICorner")
+    DeadCorner.CornerRadius = UDim.new(1, 0)
+    DeadCorner.Parent = DeadSlider
+
+    local DeadKnob = Instance.new("Frame")
+    DeadKnob.Size = UDim2.new(0, 14, 0, 14)
+    DeadKnob.Position = CheckDead and UDim2.new(1, -18, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    DeadKnob.BackgroundColor3 = Color3.new(1,1,1)
+    DeadKnob.Parent = DeadSlider
+
+    local DeadKnobCorner = Instance.new("UICorner")
+    DeadKnobCorner.CornerRadius = UDim.new(1, 0)
+    DeadKnobCorner.Parent = DeadKnob
+
+    local DeadBtn = Instance.new("TextButton")
+    DeadBtn.Size = UDim2.new(1, 0, 1, 0)
+    DeadBtn.BackgroundTransparency = 1
+    DeadBtn.Text = ""
+    DeadBtn.Parent = DeadSlider
+
+    DeadBtn.MouseButton1Click:Connect(function()
+        CheckDead = not CheckDead
+        local goalColor = CheckDead and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+        local goalPos = CheckDead and UDim2.new(1, -18, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+        TweenService:Create(DeadSlider, TweenInfo.new(0.25), {BackgroundColor3 = goalColor}):Play()
+        TweenService:Create(DeadKnob, TweenInfo.new(0.25), {Position = goalPos}):Play()
+    end)
+
+    checksY = checksY + 0.07
+
+    -- Friend Check
+    local FriendLabel = Instance.new("TextLabel")
+    FriendLabel.Size = UDim2.new(0.65, 0, 0, 20)
+    FriendLabel.Position = UDim2.new(0.05, 0, checksY, 0)
+    FriendLabel.BackgroundTransparency = 1
+    FriendLabel.Text = "Не стрелять в друзей"
+    FriendLabel.TextColor3 = Color3.fromRGB(220, 220, 255)
+    FriendLabel.TextSize = 14
+    FriendLabel.Font = Enum.Font.Gotham
+    FriendLabel.TextXAlignment = Enum.TextXAlignment.Left
+    FriendLabel.Parent = ChecksTab
+
+    local FriendSlider = Instance.new("Frame")
+    FriendSlider.Size = UDim2.new(0.25, 0, 0, 20)
+    FriendSlider.Position = UDim2.new(0.7, 0, checksY, 0)
+    FriendSlider.BackgroundColor3 = CheckFriend and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+    FriendSlider.Parent = ChecksTab
+
+    local FriendCorner = Instance.new("UICorner")
+    FriendCorner.CornerRadius = UDim.new(1, 0)
+    FriendCorner.Parent = FriendSlider
+
+    local FriendKnob = Instance.new("Frame")
+    FriendKnob.Size = UDim2.new(0, 14, 0, 14)
+    FriendKnob.Position = CheckFriend and UDim2.new(1, -18, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    FriendKnob.BackgroundColor3 = Color3.new(1,1,1)
+    FriendKnob.Parent = FriendSlider
+
+    local FriendKnobCorner = Instance.new("UICorner")
+    FriendKnobCorner.CornerRadius = UDim.new(1, 0)
+    FriendKnobCorner.Parent = FriendKnob
+
+    local FriendBtn = Instance.new("TextButton")
+    FriendBtn.Size = UDim2.new(1, 0, 1, 0)
+    FriendBtn.BackgroundTransparency = 1
+    FriendBtn.Text = ""
+    FriendBtn.Parent = FriendSlider
+
+    FriendBtn.MouseButton1Click:Connect(function()
+        CheckFriend = not CheckFriend
+        local goalColor = CheckFriend and Color3.fromRGB(60, 200, 100) or Color3.fromRGB(220, 60, 60)
+        local goalPos = CheckFriend and UDim2.new(1, -18, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+        TweenService:Create(FriendSlider, TweenInfo.new(0.25), {BackgroundColor3 = goalColor}):Play()
+        TweenService:Create(FriendKnob, TweenInfo.new(0.25), {Position = goalPos}):Play()
+    end)
+
+    -- ================================================
+    -- Переключение табов
+    -- ================================================
+    local function showTab(show, hide1, hide2, hide3, hide4)
+        show.Visible = true
+        hide1.Visible = false
+        hide2.Visible = false
+        hide3.Visible = false
+        hide4.Visible = false
+    end
+
+    TabPlayer.MouseButton1Click:Connect(function()
+        showTab(PlayersTab, SettingsTab, MiscTab, TriggerTab, ChecksTab)
+        TabPlayer.TextColor3 = Color3.fromRGB(120, 255, 180)
+        TabSettings.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabMisc.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabTrigger.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabChecks.TextColor3 = Color3.fromRGB(180, 180, 200)
+    end)
+
+    TabSettings.MouseButton1Click:Connect(function()
+        showTab(SettingsTab, PlayersTab, MiscTab, TriggerTab, ChecksTab)
+        TabPlayer.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabSettings.TextColor3 = Color3.fromRGB(120, 255, 180)
+        TabMisc.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabTrigger.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabChecks.TextColor3 = Color3.fromRGB(180, 180, 200)
+    end)
+
+    TabMisc.MouseButton1Click:Connect(function()
+        showTab(MiscTab, PlayersTab, SettingsTab, TriggerTab, ChecksTab)
+        TabPlayer.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabSettings.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabMisc.TextColor3 = Color3.fromRGB(120, 255, 180)
+        TabTrigger.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabChecks.TextColor3 = Color3.fromRGB(180, 180, 200)
+    end)
+
+    TabTrigger.MouseButton1Click:Connect(function()
+        showTab(TriggerTab, PlayersTab, SettingsTab, MiscTab, ChecksTab)
+        TabPlayer.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabSettings.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabMisc.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabTrigger.TextColor3 = Color3.fromRGB(120, 255, 180)
+        TabChecks.TextColor3 = Color3.fromRGB(180, 180, 200)
+    end)
+
+    TabChecks.MouseButton1Click:Connect(function()
+        showTab(ChecksTab, PlayersTab, SettingsTab, MiscTab, TriggerTab)
+        TabPlayer.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabSettings.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabMisc.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabTrigger.TextColor3 = Color3.fromRGB(180, 180, 200)
+        TabChecks.TextColor3 = Color3.fromRGB(120, 255, 180)
+    end)
+
+    -- ================================================
+    -- Обновление списка игроков
+    -- ================================================
+    function UpdatePlayerList()
+        for _, child in ipairs(PlayerListFrame:GetChildren()) do
+            if child:IsA("TextButton") then child:Destroy() end
+        end
+        local yOffset = 0
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                local btn = Instance.new("TextButton")
+                btn.Size = UDim2.new(1, -10, 0, 30)
+                btn.Position = UDim2.new(0, 5, 0, yOffset)
+                btn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+                btn.Text = player.Name
+                btn.TextColor3 = Color3.new(1,1,1)
+                btn.Font = Enum.Font.Gotham
+                btn.TextSize = 14
+                btn.Parent = PlayerListFrame
+
+                local btnCorner = Instance.new("UICorner")
+                btnCorner.CornerRadius = UDim.new(0, 5)
+                btnCorner.Parent = btn
+
+                btn.MouseButton1Click:Connect(function()
+                    StarterPlayer = player
+                    LastAmmoPerTool = {}
+                end)
+                yOffset = yOffset + 32
+            end
+        end
+        PlayerListFrame.CanvasSize = UDim2.new(0, 0, 0, yOffset)
+    end
+
+    spawn(function()
+        while true do
+            if ScreenGui and ScreenGui.Enabled then
+                UpdatePlayerList()
+            end
+            task.wait(3)
+        end
+    end)
+
+    UpdatePlayerList()
+end
+
+-- ================================================
+-- Горячие клавиши
+-- ================================================
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    
+    -- Открыть/закрыть GUI
+    if input.KeyCode == Enum.KeyCode.End then
+        if not ScreenGui or not ScreenGui.Parent then
+            CreateGUI()
+        else
+            ScreenGui.Enabled = not ScreenGui.Enabled
+        end
+    end
+    
+    -- Переключение автошота
+    if input.KeyCode == ToggleKey then
+        ToggleAutoshot()
+    end
+    
+    -- Переключение триггербота
+    if input.KeyCode == TriggerKey then
+        ToggleTriggerbot()
+    end
+    
+    -- Переключение хитбоксов
+    if input.KeyCode == HitboxKey then
+        ToggleHitbox()
+    end
+    
+    -- Ожидание нового бинда для автошота
+    if WaitingForBind then
+        ToggleKey = input.KeyCode
+        if BindBtn then
+            BindBtn.Text = "Сменить бинд (" .. ToggleKey.Name .. " - " .. BindMode .. ")"
+        end
+        WaitingForBind = false
+    end
+    
+    -- Ожидание нового бинда для триггербота
+    if WaitingForTriggerBind then
+        TriggerKey = input.KeyCode
+        if TriggerBindBtn then
+            TriggerBindBtn.Text = "Бинд (" .. TriggerKey.Name .. " - " .. TriggerBindMode .. ")"
+        end
+        WaitingForTriggerBind = false
+    end
+    
+    -- Ожидание нового бинда для хитбоксов
+    if WaitingForHitboxBind then
+        HitboxKey = input.KeyCode
+        if HitboxBindBtn then
+            HitboxBindBtn.Text = "Бинд хитбоксов: " .. HitboxKey.Name
+        end
+        WaitingForHitboxBind = false
+    end
+end)
+
+-- ================================================
+-- Обработка комбинаций F1+Z и F1+K
+-- ================================================
+local emojiKey1Down = false
+local emojiKey2Down = false
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    -- Для F1+Z (выбор хоста)
+    if input.KeyCode == SelectHostKey1 then
+        key1Down = true
+    end
+    if input.KeyCode == SelectHostKey2 then
+        key2Down = true
+    end
+    
+    -- Для F1+K (эмодзи)
+    if input.KeyCode == Enum.KeyCode.F1 then
+        emojiKey1Down = true
+    end
+    if input.KeyCode == Enum.KeyCode.K then
+        emojiKey2Down = true
+    end
+    
+    -- Обработка F1+Z
+    if key1Down and key2Down and HostSelectHotkeyEnabled then
+        local closest = GetClosestPlayerToCrosshair()
+        if closest then
+            -- Проверяем, разрешено ли выбирать друзей
+            if not AllowFriendsAsHost and IsFriend(closest) then
+                -- Игнорируем друзей если запрещено
+            else
+                StarterPlayer = closest
+                LastAmmoPerTool = {}
+                if EmojiVisible then
+                    AttachEmojiToPlayer(closest)
+                end
+            end
+        end
+        -- Сбрасываем флаги
+        key1Down = false
+        key2Down = false
+    end
+    
+    -- Обработка F1+K
+    if emojiKey1Down and emojiKey2Down then
+        EmojiVisible = not EmojiVisible
+        ShowTargetEmoji = EmojiVisible
+        
+        if EmojiVisible then
+            if StarterPlayer then
+                AttachEmojiToPlayer(StarterPlayer)
+            end
+        else
+            RemoveEmoji()
+        end
+        
+        -- анти-спам
+        task.delay(0.3, function()
+            emojiKey1Down = false
+            emojiKey2Down = false
+        end)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    -- Сброс флагов для F1+Z
+    if input.KeyCode == SelectHostKey1 then
+        key1Down = false
+    end
+    if input.KeyCode == SelectHostKey2 then
+        key2Down = false
+    end
+    
+    -- Сброс флагов для F1+K
+    if input.KeyCode == Enum.KeyCode.F1 then
+        emojiKey1Down = false
+    end
+    if input.KeyCode == Enum.KeyCode.K then
+        emojiKey2Down = false
+    end
+end)
+
+-- При смене хоста
+local oldStarterPlayer = nil
+RunService.RenderStepped:Connect(function()
+    if StarterPlayer ~= oldStarterPlayer then
+        oldStarterPlayer = StarterPlayer
+        if EmojiVisible and StarterPlayer then
+            AttachEmojiToPlayer(StarterPlayer)
+        end
+    end
+end)
+
+-- Поддержка респауна текущего хоста с эмодзи
+Players.PlayerAdded:Connect(function(plr)
+    plr.CharacterAdded:Connect(function()
+        task.wait(0.4)
+        if plr == CurrentEmojiHost and EmojiVisible then
+            AttachEmojiToPlayer(plr)
+        end
+    end)
+end)
+
+-- Основной цикл для автошота
+RunService.Heartbeat:Connect(CheckShot)
+
+-- Запуск
+CreateGUI()
